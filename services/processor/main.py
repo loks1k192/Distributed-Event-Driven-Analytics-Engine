@@ -130,11 +130,13 @@ async def startup():
 
     # Initialize process service
     window_minutes = int(os.getenv("METRICS_WINDOW_MINUTES", "5"))
+    max_retries = int(os.getenv("MAX_RETRIES", "3"))
     process_service = ProcessService(
         event_consumer=consumer,
         cache_repository=cache_repository,
         analytics_repository=analytics_repository,
         window_minutes=window_minutes,
+        max_retries=max_retries,
     )
 
     # Start processing task
