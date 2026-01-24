@@ -1,0 +1,146 @@
+"""Main application entry point for the Processor service."""
+
+import asyncio
+import logging
+import os
+
+from fastapi import FastAPI
+
+from core.domain.interfaces import (
+    ICacheRepository,
+    IAnalyticsRepository,
+    IEventConsumer,
+)
+from core.infrastructure.kafka_consumer import KafkaConsumer
+from core.infrastructure.redis_repository import RedisRepository
+from core.infrastructure.clickhouse_repository import ClickHouseRepository
+from core.application.services import ProcessService
+
+# Configure logging
+logging.basicConfig(
+    level=os.getenv("LOG_LEVEL", "INFO"),
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+)
+logger = logging.getLogger(__name__)
+
+# Global service instances
+process_service: ProcessService | None = None
+consumer: IEventConsumer | None = None
+cache_repository: ICacheRepository | None = None
+analytics_repository: IAnalyticsRepository | None = None
+
+# Processing task
+processing_task: asyncio.Task | None = None
+
+
+async def process_events_loop():
+    """Main event processing loop."""
+    global process_service
+
+    if process_service is None:
+        logger.error("Process service not initialized")
+        return
+
+    kafka_topic = os.getenv("KAFKA_TOPIC", "telemetry-events")
+    batch_size = int(os.getenv("BATCH_SIZE", "100"))
+    batch_timeout = float(os.getenv("BATCH_TIMEOUT_SECONDS", "5.0"))
+
+    logger.info(
+        f"Starting event processing loop (topic={kafka_topic}, "
+        f"batch_size={batch_size}, timeout={batch_timeout}s)"
+    )
+
+    while True:
+        try:
+            count = await process_service.process_batch(
+                kafka_topic, batch_size, batch_timeout
+            )
+
+            if count > 0:
+                logger.debug(f"Processed batch of {count} events")
+            else:
+                # No events, small delay before next batch
+                await asyncio.sleep(0.1)
+
+        except Exception as e:
+            logger.error(f"Error processing batch: {e}")
+            await asyncio.sleep(1)
+
+
+app = FastAPI(
+    title="Telemetry Processor Service",
+    description="Event processor service for analytics aggregation",
+    version="1.0.0",
+)
+
+# Initialize on startup
+@app.on_event("startup")
+async def startup():
+    global process_service, consumer, cache_repository, analytics_repository, processing_task
+
+    logger.info("Starting Processor service...")
+
+    # Initialize Kafka consumer
+    kafka_bootstrap = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
+    kafka_group_id = os.getenv("KAFKA_GROUP_ID", "analytics-processor")
+    consumer = KafkaConsumer(
+        bootstrap_servers=kafka_bootstrap, group_id=kafka_group_id
+    )
+    await consumer.start()
+
+    # Initialize Redis repository
+    redis_host = os.getenv("REDIS_HOST", "localhost")
+    redis_port = int(os.getenv("REDIS_PORT", "6379"))
+    cache_repository = RedisRepository(host=redis_host, port=redis_port)
+    await cache_repository.start()
+
+    # Initialize ClickHouse repository
+    clickhouse_host = os.getenv("CLICKHOUSE_HOST", "localhost")
+    clickhouse_port = int(os.getenv("CLICKHOUSE_PORT", "9000"))
+    clickhouse_db = os.getenv("CLICKHOUSE_DB", "analytics")
+    analytics_repository = ClickHouseRepository(
+        host=clickhouse_host, port=clickhouse_port, database=clickhouse_db
+    )
+    await analytics_repository.start()
+
+    # Initialize process service
+    window_minutes = int(os.getenv("METRICS_WINDOW_MINUTES", "5"))
+    process_service = ProcessService(
+        event_consumer=consumer,
+        cache_repository=cache_repository,
+        analytics_repository=analytics_repository,
+        window_minutes=window_minutes,
+    )
+
+    # Start processing task
+    processing_task = asyncio.create_task(process_events_loop())
+    logger.info("Processor service started successfully")
+
+@app.on_event("shutdown")
+async def shutdown():
+    global consumer, cache_repository, analytics_repository, processing_task
+
+    logger.info("Shutting down Processor service...")
+
+    if processing_task:
+        processing_task.cancel()
+        try:
+            await processing_task
+        except asyncio.CancelledError:
+            pass
+
+    if consumer:
+        await consumer.close()
+    if cache_repository:
+        await cache_repository.close()
+    if analytics_repository:
+        await analytics_repository.close()
+
+    logger.info("Processor service shut down")
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    port = int(os.getenv("PORT", "8001"))
+    uvicorn.run(app, host="0.0.0.0", port=port)
