@@ -129,6 +129,9 @@ async def startup():
     )
     await analytics_repository.start()
 
+    # Initialize DLQ
+    dlq = DeadLetterQueue(clickhouse_repo=analytics_repository)
+
     # Initialize process service
     window_minutes = int(os.getenv("METRICS_WINDOW_MINUTES", "5"))
     max_retries = int(os.getenv("MAX_RETRIES", "3"))
@@ -136,6 +139,7 @@ async def startup():
         event_consumer=consumer,
         cache_repository=cache_repository,
         analytics_repository=analytics_repository,
+        dlq=dlq,
         window_minutes=window_minutes,
         max_retries=max_retries,
     )
