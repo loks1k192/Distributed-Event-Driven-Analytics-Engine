@@ -1,7 +1,7 @@
 """Domain interfaces (ports) for dependency inversion."""
 
 from abc import ABC, abstractmethod
-from typing import List
+from typing import Dict, List, Optional
 
 from core.domain.models import TelemetryEvent
 
@@ -58,4 +58,53 @@ class IEventConsumer(ABC):
     @abstractmethod
     async def close(self) -> None:
         """Close the consumer and release resources."""
+        pass
+
+
+class ICacheRepository(ABC):
+    """Interface for cache operations (Redis)."""
+
+    @abstractmethod
+    async def increment_counter(
+        self, key: str, ttl_seconds: Optional[int] = None
+    ) -> int:
+        """Increment a counter in cache.
+
+        Args:
+            key: Cache key
+            ttl_seconds: Optional TTL for the key
+
+        Returns:
+            New counter value
+        """
+        pass
+
+    @abstractmethod
+    async def get_counter(self, key: str) -> int:
+        """Get counter value from cache.
+
+        Args:
+            key: Cache key
+
+        Returns:
+            Counter value (0 if key doesn't exist)
+        """
+        pass
+
+    @abstractmethod
+    async def set_aggregation(
+        self, key: str, value: dict, ttl_seconds: int
+    ) -> None:
+        """Set an aggregation value in cache.
+
+        Args:
+            key: Cache key
+            value: Aggregation data
+            ttl_seconds: TTL for the key
+        """
+        pass
+
+    @abstractmethod
+    async def close(self) -> None:
+        """Close the cache connection."""
         pass
