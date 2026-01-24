@@ -5,6 +5,8 @@ import logging
 import os
 
 from fastapi import FastAPI
+from fastapi.responses import Response
+from prometheus_client import Counter, Histogram, Gauge, generate_latest, REGISTRY
 
 from core.domain.interfaces import (
     ICacheRepository,
@@ -22,6 +24,26 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+# Prometheus metrics
+events_processed = Counter(
+    "events_processed_total", "Total number of events processed", ["event_type"]
+)
+processing_latency = Histogram(
+    "processing_latency_seconds", "Event processing latency in seconds"
+)
+processing_errors = Counter(
+    "processing_errors_total", "Total number of processing errors", ["error_type"]
+)
+batch_size_gauge = Gauge(
+    "batch_size_current", "Current batch size being processed"
+)
+redis_errors = Counter(
+    "redis_errors_total", "Total number of Redis errors"
+)
+clickhouse_errors = Counter(
+    "clickhouse_errors_total", "Total number of ClickHouse errors"
+)
 
 # Global service instances
 process_service: ProcessService | None = None
@@ -52,17 +74,20 @@ async def process_events_loop():
 
     while True:
         try:
-            count = await process_service.process_batch(
-                kafka_topic, batch_size, batch_timeout
-            )
+            with processing_latency.time():
+                count = await process_service.process_batch(
+                    kafka_topic, batch_size, batch_timeout
+                )
 
-            if count > 0:
-                logger.debug(f"Processed batch of {count} events")
-            else:
-                # No events, small delay before next batch
-                await asyncio.sleep(0.1)
+                if count > 0:
+                    batch_size_gauge.set(count)
+                    logger.debug(f"Processed batch of {count} events")
+                else:
+                    # No events, small delay before next batch
+                    await asyncio.sleep(0.1)
 
         except Exception as e:
+            processing_errors.labels(error_type=type(e).__name__).inc()
             logger.error(f"Error processing batch: {e}")
             await asyncio.sleep(1)
 
@@ -155,6 +180,12 @@ async def health_check():
         "service": "processor",
         "processing_active": processing_task is not None and not processing_task.done(),
     }
+
+
+@app.get("/metrics")
+async def metrics():
+    """Prometheus metrics endpoint."""
+    return Response(content=generate_latest(REGISTRY), media_type="text/plain")
 
 
 if __name__ == "__main__":

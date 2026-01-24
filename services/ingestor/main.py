@@ -4,6 +4,8 @@ import logging
 import os
 
 from fastapi import FastAPI, HTTPException, status
+from fastapi.responses import Response
+from prometheus_client import Counter, Histogram, generate_latest, REGISTRY
 
 from core.domain.models import TelemetryEvent
 from core.infrastructure.kafka_producer import KafkaProducer
@@ -15,6 +17,17 @@ logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
+
+# Prometheus metrics
+events_ingested = Counter(
+    "events_ingested_total", "Total number of events ingested", ["event_type"]
+)
+ingestion_latency = Histogram(
+    "ingestion_latency_seconds", "Event ingestion latency in seconds"
+)
+ingestion_errors = Counter(
+    "ingestion_errors_total", "Total number of ingestion errors", ["error_type"]
+)
 
 # Global service instance
 ingest_service: IngestService | None = None
@@ -55,6 +68,12 @@ async def health_check():
     return {"status": "healthy", "service": "ingestor"}
 
 
+@app.get("/metrics")
+async def metrics():
+    """Prometheus metrics endpoint."""
+    return Response(content=generate_latest(REGISTRY), media_type="text/plain")
+
+
 @app.post("/events", status_code=status.HTTP_202_ACCEPTED)
 async def ingest_event(event: TelemetryEvent):
     """Ingest a telemetry event.
@@ -71,19 +90,22 @@ async def ingest_event(event: TelemetryEvent):
             detail="Service not ready",
         )
 
-    try:
-        await ingest_service.ingest_event(event)
-        return {
-            "status": "accepted",
-            "event_id": str(event.event_id),
-            "message": "Event queued for processing",
-        }
-    except Exception as e:
-        logger.error(f"Failed to ingest event {event.event_id}: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Failed to ingest event: {str(e)}",
-        ) from e
+    with ingestion_latency.time():
+        try:
+            await ingest_service.ingest_event(event)
+            events_ingested.labels(event_type=event.event_type).inc()
+            return {
+                "status": "accepted",
+                "event_id": str(event.event_id),
+                "message": "Event queued for processing",
+            }
+        except Exception as e:
+            ingestion_errors.labels(error_type=type(e).__name__).inc()
+            logger.error(f"Failed to ingest event {event.event_id}: {e}")
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to ingest event: {str(e)}",
+            ) from e
 
 
 if __name__ == "__main__":
