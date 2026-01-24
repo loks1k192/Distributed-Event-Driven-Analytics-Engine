@@ -1,5 +1,6 @@
 """ClickHouse analytics repository implementation."""
 
+import json
 import logging
 from typing import List, Optional
 
@@ -157,7 +158,6 @@ class ClickHouseRepository(IAnalyticsRepository):
         if not events:
             return
 
-        import json
         import asyncio
 
         try:

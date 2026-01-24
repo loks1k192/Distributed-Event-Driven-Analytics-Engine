@@ -40,14 +40,14 @@ class KafkaProducer(IEventProducer):
             logger.info("Kafka producer started")
 
     async def produce(self, event: TelemetryEvent, topic: str) -> None:
-        """Produce an event to Kafka with retries.
+        """Produce an event to Kafka.
 
         Args:
             event: The telemetry event to produce
             topic: The Kafka topic name
 
         Raises:
-            ProducerError: If producing fails after retries
+            ProducerError: If producing fails
         """
         if self._producer is None:
             await self.start()

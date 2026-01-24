@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field, field_validator
@@ -65,13 +65,3 @@ class ProcessedEvent(BaseModel):
             datetime: lambda v: v.isoformat(),
             UUID: lambda v: str(v),
         }
-
-
-class MetricAggregation(BaseModel):
-    """Domain model for real-time metric aggregations."""
-
-    metric_key: str
-    count: int
-    window_start: datetime
-    window_end: datetime
-    aggregated_at: datetime = Field(default_factory=datetime.utcnow)

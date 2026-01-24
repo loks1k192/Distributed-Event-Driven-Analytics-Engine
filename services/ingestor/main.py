@@ -3,14 +3,12 @@
 import asyncio
 import logging
 import os
-import signal
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from prometheus_client import Counter, Histogram, generate_latest, REGISTRY
 from starlette.middleware.base import BaseHTTPMiddleware
-from starlette.responses import Response
 
 from core.domain.models import TelemetryEvent
 from core.infrastructure.kafka_producer import KafkaProducer

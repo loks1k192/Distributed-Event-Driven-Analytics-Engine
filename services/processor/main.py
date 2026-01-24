@@ -6,7 +6,7 @@ import os
 import signal
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, status
 from fastapi.responses import Response
 from prometheus_client import Counter, Histogram, Gauge, generate_latest, REGISTRY
 
@@ -119,6 +119,9 @@ async def lifespan(app: FastAPI):
 
     # Startup
     logger.info("Starting Processor service...")
+    global process_service, consumer, cache_repository, analytics_repository, processing_task
+
+    logger.info("Starting Processor service...")
 
     # Initialize Kafka consumer
     kafka_bootstrap = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
@@ -162,9 +165,10 @@ async def lifespan(app: FastAPI):
     processing_task = asyncio.create_task(process_events_loop())
     logger.info("Processor service started successfully")
 
-    yield
+@app.on_event("shutdown")
+async def shutdown():
+    global consumer, cache_repository, analytics_repository, processing_task
 
-    # Shutdown
     logger.info("Shutting down Processor service...")
     shutdown_event.set()
 
@@ -189,14 +193,6 @@ async def lifespan(app: FastAPI):
         await analytics_repository.close()
 
     logger.info("Processor service shut down")
-
-
-app = FastAPI(
-    title="Telemetry Processor Service",
-    description="Event processor service for analytics aggregation",
-    version="1.0.0",
-    lifespan=lifespan,
-)
 
 
 @app.get("/health")

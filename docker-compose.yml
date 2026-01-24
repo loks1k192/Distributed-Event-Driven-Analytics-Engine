@@ -130,11 +130,11 @@ services:
     networks:
       - analytics-network
 
+networks:
+  analytics-network:
+    driver: bridge
+
 volumes:
   redis-data:
   clickhouse-data:
   prometheus-data:
-
-networks:
-  analytics-network:
-    driver: bridge

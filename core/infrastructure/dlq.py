@@ -3,7 +3,6 @@
 import json
 import logging
 from datetime import datetime
-from typing import Dict, Any
 
 from core.domain.models import TelemetryEvent
 from core.infrastructure.clickhouse_repository import ClickHouseRepository, StorageError

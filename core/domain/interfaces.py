@@ -1,7 +1,7 @@
 """Domain interfaces (ports) for dependency inversion."""
 
 from abc import ABC, abstractmethod
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from core.domain.models import ProcessedEvent, TelemetryEvent
 

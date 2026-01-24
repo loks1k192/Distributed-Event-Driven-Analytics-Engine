@@ -7,8 +7,8 @@ from typing import List
 from core.domain.interfaces import (
     IAnalyticsRepository,
     ICacheRepository,
-    IEventProducer,
     IEventConsumer,
+    IEventProducer,
 )
 from core.domain.models import ProcessedEvent, TelemetryEvent
 from core.infrastructure.dlq import DeadLetterQueue

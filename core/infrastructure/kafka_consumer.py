@@ -42,7 +42,7 @@ class KafkaConsumer(IEventConsumer):
                 group_id=self._group_id,
                 value_deserializer=lambda m: json.loads(m.decode("utf-8")),
                 auto_offset_reset=self._auto_offset_reset,
-                enable_auto_commit=False,  # Manual commit for reliability
+                enable_auto_commit=False,
             )
             await self._consumer.start()
             logger.info(f"Kafka consumer started (group_id={self._group_id})")
@@ -66,7 +66,6 @@ class KafkaConsumer(IEventConsumer):
         if self._consumer is None:
             await self.start()
 
-        # Subscribe to topic if not already subscribed
         if topic not in self._consumer.subscription():
             self._consumer.subscribe([topic])
 
@@ -98,7 +97,6 @@ class KafkaConsumer(IEventConsumer):
                             events.append(event)
                         except Exception as e:
                             logger.error(f"Failed to deserialize event: {e}")
-                            # In production, send to DLQ
                             continue
 
         except asyncio.TimeoutError:
