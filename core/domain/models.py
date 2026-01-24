@@ -44,3 +44,24 @@ class TelemetryEvent(BaseModel):
             datetime: lambda v: v.isoformat(),
             UUID: lambda v: str(v),
         }
+
+
+class ProcessedEvent(BaseModel):
+    """Domain model for a processed event with analytics metadata."""
+
+    event_id: UUID
+    event_type: EventType
+    timestamp: datetime
+    source: str
+    processed_at: datetime = Field(default_factory=datetime.utcnow)
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    payload: Dict[str, Any]
+
+    class Config:
+        """Pydantic configuration."""
+
+        use_enum_values = True
+        json_encoders = {
+            datetime: lambda v: v.isoformat(),
+            UUID: lambda v: str(v),
+        }

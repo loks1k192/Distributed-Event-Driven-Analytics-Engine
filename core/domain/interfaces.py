@@ -3,7 +3,7 @@
 from abc import ABC, abstractmethod
 from typing import Dict, List, Optional
 
-from core.domain.models import TelemetryEvent
+from core.domain.models import ProcessedEvent, TelemetryEvent
 
 
 class IEventProducer(ABC):
@@ -107,4 +107,25 @@ class ICacheRepository(ABC):
     @abstractmethod
     async def close(self) -> None:
         """Close the cache connection."""
+        pass
+
+
+class IAnalyticsRepository(ABC):
+    """Interface for analytical storage (ClickHouse)."""
+
+    @abstractmethod
+    async def save_events(self, events: List[ProcessedEvent]) -> None:
+        """Save processed events to analytical storage.
+
+        Args:
+            events: List of processed events to save
+
+        Raises:
+            StorageError: If saving fails
+        """
+        pass
+
+    @abstractmethod
+    async def close(self) -> None:
+        """Close the storage connection."""
         pass
