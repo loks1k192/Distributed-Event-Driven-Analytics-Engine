@@ -68,6 +68,68 @@ services:
         soft: 262144
         hard: 262144
 
+  ingestor:
+    build:
+      context: .
+      dockerfile: Dockerfile.ingestor
+    container_name: ingestor-service
+    ports:
+      - "8000:8000"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC: telemetry-events
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      LOG_LEVEL: INFO
+      RATE_LIMIT_PER_MINUTE: 10000
+    depends_on:
+      - kafka
+      - redis
+    networks:
+      - analytics-network
+    restart: unless-stopped
+
+  processor:
+    build:
+      context: .
+      dockerfile: Dockerfile.processor
+    container_name: processor-service
+    ports:
+      - "8001:8001"
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC: telemetry-events
+      KAFKA_GROUP_ID: analytics-processor
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      CLICKHOUSE_HOST: clickhouse
+      CLICKHOUSE_PORT: 9000
+      CLICKHOUSE_DB: analytics
+      BATCH_SIZE: 100
+      BATCH_TIMEOUT_SECONDS: 5
+      LOG_LEVEL: INFO
+    depends_on:
+      - kafka
+      - redis
+      - clickhouse
+    networks:
+      - analytics-network
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: prometheus
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    command:
+      - '--config.file=/etc/prometheus/prometheus.yml'
+      - '--storage.tsdb.path=/prometheus'
+    networks:
+      - analytics-network
+
 networks:
   analytics-network:
     driver: bridge
@@ -75,3 +137,4 @@ networks:
 volumes:
   redis-data:
   clickhouse-data:
+  prometheus-data:
