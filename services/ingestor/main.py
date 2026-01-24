@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response
@@ -87,21 +88,12 @@ class LoggingMiddleware(BaseHTTPMiddleware):
         return response
 
 
-app = FastAPI(
-    title="Telemetry Ingestor Service",
-    description="High-performance service for ingesting telemetry events",
-    version="1.0.0",
-)
-
-# Add middlewares
-rate_limit_per_minute = int(os.getenv("RATE_LIMIT_PER_MINUTE", "10000"))
-app.add_middleware(RateLimitMiddleware, requests_per_minute=rate_limit_per_minute)
-app.add_middleware(LoggingMiddleware)
-
-# Initialize on startup
-@app.on_event("startup")
-async def startup():
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan context manager for startup and shutdown."""
     global ingest_service, producer
+
+    # Startup
     logger.info("Starting Ingestor service...")
     kafka_bootstrap = os.getenv("KAFKA_BOOTSTRAP_SERVERS", "localhost:9092")
     topic = os.getenv("KAFKA_TOPIC", "telemetry-events")
@@ -112,13 +104,26 @@ async def startup():
     ingest_service = IngestService(event_producer=producer, topic=topic)
     logger.info("Ingestor service started successfully")
 
-@app.on_event("shutdown")
-async def shutdown():
-    global producer
+    yield
+
+    # Shutdown
     logger.info("Shutting down Ingestor service...")
     if producer:
         await producer.close()
     logger.info("Ingestor service shut down")
+
+
+app = FastAPI(
+    title="Telemetry Ingestor Service",
+    description="High-performance service for ingesting telemetry events",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+# Add middlewares
+rate_limit_per_minute = int(os.getenv("RATE_LIMIT_PER_MINUTE", "10000"))
+app.add_middleware(RateLimitMiddleware, requests_per_minute=rate_limit_per_minute)
+app.add_middleware(LoggingMiddleware)
 
 
 @app.get("/health")

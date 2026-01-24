@@ -3,8 +3,10 @@
 import asyncio
 import logging
 import os
+import signal
+from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, status
 from fastapi.responses import Response
 from prometheus_client import Counter, Histogram, Gauge, generate_latest, REGISTRY
 
@@ -110,15 +112,13 @@ async def process_events_loop():
     logger.info("Event processing loop stopped")
 
 
-app = FastAPI(
-    title="Telemetry Processor Service",
-    description="Event processor service for analytics aggregation",
-    version="1.0.0",
-)
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Lifespan context manager for startup and shutdown."""
+    global process_service, consumer, cache_repository, analytics_repository, processing_task
 
-# Initialize on startup
-@app.on_event("startup")
-async def startup():
+    # Startup
+    logger.info("Starting Processor service...")
     global process_service, consumer, cache_repository, analytics_repository, processing_task
 
     logger.info("Starting Processor service...")
@@ -205,6 +205,8 @@ async def health_check():
         and processing_task is not None
         and not processing_task.done()
     )
+
+    status_code = status.HTTP_200_OK if is_healthy else status.HTTP_503_SERVICE_UNAVAILABLE
 
     return {
         "status": "healthy" if is_healthy else "unhealthy",
