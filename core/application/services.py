@@ -51,6 +51,7 @@ class ProcessService:
         cache_repository: ICacheRepository,
         analytics_repository: IAnalyticsRepository,
         window_minutes: int = 5,
+        max_retries: int = 3,
     ):
         """Initialize the process service.
 
@@ -59,11 +60,13 @@ class ProcessService:
             cache_repository: Cache repository for hot metrics
             analytics_repository: Analytics repository for OLAP storage
             window_minutes: Time window in minutes for hot metrics aggregation
+            max_retries: Maximum number of retries for failed operations
         """
         self._consumer = event_consumer
         self._cache = cache_repository
         self._analytics = analytics_repository
         self._window_minutes = window_minutes
+        self._max_retries = max_retries
 
     async def process_batch(
         self, topic: str, batch_size: int, timeout_seconds: float
@@ -102,20 +105,40 @@ class ProcessService:
                 logger.error(f"Failed to convert event {event.event_id}: {e}")
                 continue
 
-        # Update hot metrics in Redis
+        # Update hot metrics in Redis (with retries)
         if processed_events:
-            await self._update_hot_metrics(processed_events)
+            await self._update_hot_metrics_with_retry(processed_events)
 
-        # Save to ClickHouse
-        if processed_events:
-            try:
-                await self._analytics.save_events(processed_events)
-                await self._consumer.commit()
-                logger.info(f"Processed {len(processed_events)} events successfully")
-            except Exception as e:
-                logger.error(f"Failed to save events: {e}")
+        # Save to ClickHouse (with retries)
+        successful_events = []
+        for processed_event in processed_events:
+            retry_count = 0
+            success = False
 
-        return len(processed_events)
+            while retry_count < self._max_retries:
+                try:
+                    await self._analytics.save_events([processed_event])
+                    successful_events.append(processed_event)
+                    success = True
+                    break
+                except Exception as e:
+                    retry_count += 1
+                    logger.warning(
+                        f"Failed to save event {processed_event.event_id} "
+                        f"(attempt {retry_count}/{self._max_retries}): {e}"
+                    )
+                    if retry_count >= self._max_retries:
+                        logger.error(f"Failed to save event {processed_event.event_id} after max retries")
+
+        # Commit offset only if we have successful events
+        if successful_events:
+            await self._consumer.commit()
+
+        logger.info(
+            f"Processed {len(successful_events)} events successfully, "
+            f"{len(processed_events) - len(successful_events)} failed"
+        )
+        return len(successful_events)
 
     async def _update_hot_metrics(self, events: List[ProcessedEvent]) -> None:
         """Update hot metrics in Redis.
@@ -138,3 +161,23 @@ class ProcessService:
             # Overall event count
             total_key = f"metrics:total:{window_start.isoformat()}"
             await self._cache.increment_counter(total_key, ttl_seconds=ttl)
+
+    async def _update_hot_metrics_with_retry(self, events: List[ProcessedEvent]) -> None:
+        """Update hot metrics in Redis with retry logic.
+
+        Args:
+            events: List of processed events
+        """
+        retry_count = 0
+        while retry_count < self._max_retries:
+            try:
+                await self._update_hot_metrics(events)
+                return
+            except Exception as e:
+                retry_count += 1
+                logger.warning(
+                    f"Failed to update hot metrics (attempt {retry_count}/{self._max_retries}): {e}"
+                )
+                if retry_count >= self._max_retries:
+                    logger.error("Failed to update hot metrics after max retries")
+                    # Don't raise - metrics update failure shouldn't stop processing
