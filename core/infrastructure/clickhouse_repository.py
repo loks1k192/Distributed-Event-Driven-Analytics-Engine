@@ -76,18 +76,72 @@ class ClickHouseRepository(IAnalyticsRepository):
         TTL timestamp + INTERVAL 1 YEAR
         SETTINGS index_granularity = 8192
         """
+        dlq_table_query = """
+        CREATE TABLE IF NOT EXISTS dlq_events (
+            event_id String,
+            event_type String,
+            original_timestamp DateTime,
+            source String,
+            failed_at DateTime DEFAULT now(),
+            error_message String,
+            original_payload String
+        ) ENGINE = MergeTree()
+        ORDER BY (failed_at, source)
+        PARTITION BY toYYYYMM(failed_at)
+        SETTINGS index_granularity = 8192
+        """
         try:
             import asyncio
 
-            def _create_table():
+            def _create_tables():
                 self._client.command(create_table_query)
+                self._client.command(dlq_table_query)
 
             loop = asyncio.get_running_loop()
-            await loop.run_in_executor(None, _create_table)
-            logger.info("ClickHouse table 'processed_events' ensured")
+            await loop.run_in_executor(None, _create_tables)
+            logger.info("ClickHouse tables 'processed_events' and 'dlq_events' ensured")
         except ClickHouseError as e:
-            logger.error(f"Failed to create table: {e}")
+            logger.error(f"Failed to create tables: {e}")
             raise
+
+    def save_dlq_event(self, dlq_record: dict) -> None:
+        """Save a failed event to the Dead Letter Queue (synchronous method).
+
+        Args:
+            dlq_record: Dictionary containing DLQ event data
+
+        Raises:
+            StorageError: If saving fails
+        """
+        if self._client is None:
+            raise StorageError("ClickHouse client not initialized")
+
+        try:
+            self._client.insert(
+                "dlq_events",
+                [[
+                    dlq_record["event_id"],
+                    dlq_record["event_type"],
+                    dlq_record["original_timestamp"],
+                    dlq_record["source"],
+                    dlq_record["failed_at"],
+                    dlq_record["error_message"],
+                    dlq_record["original_payload"],
+                ]],
+                column_names=[
+                    "event_id",
+                    "event_type",
+                    "original_timestamp",
+                    "source",
+                    "failed_at",
+                    "error_message",
+                    "original_payload",
+                ],
+            )
+            logger.debug(f"Saved event {dlq_record['event_id']} to DLQ")
+        except ClickHouseError as e:
+            logger.error(f"Failed to save DLQ event: {e}")
+            raise StorageError(f"Failed to save DLQ event: {e}") from e
 
     async def save_events(self, events: List[ProcessedEvent]) -> None:
         """Save processed events to ClickHouse in batch.

@@ -16,6 +16,7 @@ from core.domain.interfaces import (
 from core.infrastructure.kafka_consumer import KafkaConsumer
 from core.infrastructure.redis_repository import RedisRepository
 from core.infrastructure.clickhouse_repository import ClickHouseRepository
+from core.infrastructure.dlq import DeadLetterQueue
 from core.application.services import ProcessService
 
 # Configure logging

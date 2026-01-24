@@ -11,6 +11,7 @@ from core.domain.interfaces import (
     IEventProducer,
 )
 from core.domain.models import ProcessedEvent, TelemetryEvent
+from core.infrastructure.dlq import DeadLetterQueue
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,7 @@ class ProcessService:
         event_consumer: IEventConsumer,
         cache_repository: ICacheRepository,
         analytics_repository: IAnalyticsRepository,
+        dlq: DeadLetterQueue | None = None,
         window_minutes: int = 5,
         max_retries: int = 3,
     ):
@@ -59,12 +61,14 @@ class ProcessService:
             event_consumer: Event consumer implementation
             cache_repository: Cache repository for hot metrics
             analytics_repository: Analytics repository for OLAP storage
+            dlq: Optional Dead Letter Queue for failed events
             window_minutes: Time window in minutes for hot metrics aggregation
             max_retries: Maximum number of retries for failed operations
         """
         self._consumer = event_consumer
         self._cache = cache_repository
         self._analytics = analytics_repository
+        self._dlq = dlq
         self._window_minutes = window_minutes
         self._max_retries = max_retries
 
@@ -90,6 +94,8 @@ class ProcessService:
 
         # Convert to processed events
         processed_events = []
+        failed_events = []
+
         for event in events:
             try:
                 processed_event = ProcessedEvent(
@@ -103,7 +109,7 @@ class ProcessService:
                 processed_events.append(processed_event)
             except Exception as e:
                 logger.error(f"Failed to convert event {event.event_id}: {e}")
-                continue
+                failed_events.append((event, str(e), "validation_error"))
 
         # Update hot metrics in Redis (with retries)
         if processed_events:
@@ -111,6 +117,8 @@ class ProcessService:
 
         # Save to ClickHouse (with retries)
         successful_events = []
+        failed_storage_events = []
+
         for processed_event in processed_events:
             retry_count = 0
             success = False
@@ -128,15 +136,37 @@ class ProcessService:
                         f"(attempt {retry_count}/{self._max_retries}): {e}"
                     )
                     if retry_count >= self._max_retries:
-                        logger.error(f"Failed to save event {processed_event.event_id} after max retries")
+                        # Find original event for DLQ
+                        original_event = next(
+                            (e for e in events if e.event_id == processed_event.event_id),
+                            None
+                        )
+                        if original_event:
+                            failed_storage_events.append((original_event, str(e), "storage_error"))
 
-        # Commit offset only if we have successful events
-        if successful_events:
+            if not success and not failed_storage_events:
+                # Fallback: try to find original event
+                original_event = next(
+                    (e for e in events if e.event_id == processed_event.event_id),
+                    None
+                )
+                if original_event:
+                    failed_storage_events.append((original_event, "Max retries exceeded", "storage_error"))
+
+        # Send failed events to DLQ
+        for event, error_msg, error_type in failed_events + failed_storage_events:
+            if self._dlq:
+                await self._dlq.send_to_dlq(event, error_msg, error_type)
+            else:
+                logger.error(f"Event {event.event_id} failed but DLQ not configured: {error_msg}")
+
+        # Commit offset only if we have successful events or if we've sent failures to DLQ
+        if successful_events or (self._dlq and failed_storage_events):
             await self._consumer.commit()
 
         logger.info(
             f"Processed {len(successful_events)} events successfully, "
-            f"{len(processed_events) - len(successful_events)} failed"
+            f"{len(failed_events + failed_storage_events)} failed"
         )
         return len(successful_events)
 
