@@ -54,6 +54,7 @@ analytics_repository: IAnalyticsRepository | None = None
 
 # Processing task
 processing_task: asyncio.Task | None = None
+shutdown_event = asyncio.Event()
 
 
 async def process_events_loop():
@@ -73,7 +74,10 @@ async def process_events_loop():
         f"batch_size={batch_size}, timeout={batch_timeout}s)"
     )
 
-    while True:
+    consecutive_errors = 0
+    max_consecutive_errors = 10
+
+    while not shutdown_event.is_set():
         try:
             with processing_latency.time():
                 count = await process_service.process_batch(
@@ -83,14 +87,27 @@ async def process_events_loop():
                 if count > 0:
                     batch_size_gauge.set(count)
                     logger.debug(f"Processed batch of {count} events")
+                    consecutive_errors = 0
                 else:
                     # No events, small delay before next batch
                     await asyncio.sleep(0.1)
 
         except Exception as e:
+            consecutive_errors += 1
             processing_errors.labels(error_type=type(e).__name__).inc()
-            logger.error(f"Error processing batch: {e}")
-            await asyncio.sleep(1)
+            logger.error(f"Error processing batch (attempt {consecutive_errors}): {e}")
+
+            if consecutive_errors >= max_consecutive_errors:
+                logger.critical(
+                    f"Too many consecutive errors ({consecutive_errors}), shutting down"
+                )
+                shutdown_event.set()
+                break
+
+            # Exponential backoff
+            await asyncio.sleep(min(2**consecutive_errors, 60))
+
+    logger.info("Event processing loop stopped")
 
 
 app = FastAPI(
@@ -153,14 +170,21 @@ async def shutdown():
     global consumer, cache_repository, analytics_repository, processing_task
 
     logger.info("Shutting down Processor service...")
+    shutdown_event.set()
 
+    # Wait for processing task to complete (with timeout)
     if processing_task:
-        processing_task.cancel()
         try:
-            await processing_task
-        except asyncio.CancelledError:
-            pass
+            await asyncio.wait_for(processing_task, timeout=30.0)
+        except asyncio.TimeoutError:
+            logger.warning("Processing task did not stop in time, cancelling...")
+            processing_task.cancel()
+            try:
+                await processing_task
+            except asyncio.CancelledError:
+                pass
 
+    # Close connections
     if consumer:
         await consumer.close()
     if cache_repository:
