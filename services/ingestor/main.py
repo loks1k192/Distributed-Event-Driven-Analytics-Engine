@@ -49,6 +49,12 @@ async def shutdown():
     logger.info("Ingestor service shut down")
 
 
+@app.get("/health")
+async def health_check():
+    """Health check endpoint."""
+    return {"status": "healthy", "service": "ingestor"}
+
+
 @app.post("/events", status_code=status.HTTP_202_ACCEPTED)
 async def ingest_event(event: TelemetryEvent):
     """Ingest a telemetry event.

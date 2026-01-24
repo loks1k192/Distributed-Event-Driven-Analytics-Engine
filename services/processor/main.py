@@ -139,6 +139,24 @@ async def shutdown():
     logger.info("Processor service shut down")
 
 
+@app.get("/health")
+async def health_check():
+    """Health check endpoint."""
+    is_healthy = (
+        consumer is not None
+        and cache_repository is not None
+        and analytics_repository is not None
+        and processing_task is not None
+        and not processing_task.done()
+    )
+
+    return {
+        "status": "healthy" if is_healthy else "unhealthy",
+        "service": "processor",
+        "processing_active": processing_task is not None and not processing_task.done(),
+    }
+
+
 if __name__ == "__main__":
     import uvicorn
 
