@@ -199,4 +199,3 @@ curl http://localhost:8001/health
 * Replication для Kafka, Redis и ClickHouse
 
 - или адаптировать текст под **open-source репозиторий**
-```
